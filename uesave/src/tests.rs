@@ -812,6 +812,111 @@ fn test_palworld_lamp_is_manually_turned_off() -> Result<()> {
     Ok(())
 }
 
+fn convert_item_payload(tail: &[u8]) -> Vec<u8> {
+    let mut payload = vec![9u8; 32];
+    payload.extend_from_slice(&[0u8; 4]);
+    payload.extend_from_slice(&5i32.to_le_bytes());
+    payload.extend_from_slice(b"None\0");
+    payload.extend_from_slice(&3i32.to_le_bytes());
+    payload.extend_from_slice(&2i32.to_le_bytes());
+    payload.extend_from_slice(&1.5f32.to_le_bytes());
+    payload.extend_from_slice(tail);
+    payload
+}
+
+fn parse_convert_item(payload: &[u8]) -> Result<games::palworld::PalMapObjectConvertItemModel> {
+    match parse_concrete_model(payload, "BlastFurnace")? {
+        games::palworld::PalMapConcreteModelVariant::ConvertItem(convert) => Ok(convert),
+        other => panic!("expected ConvertItem, got {other:?}"),
+    }
+}
+
+#[test]
+fn test_palworld_convert_item_old_layout() -> Result<()> {
+    let convert = parse_convert_item(&convert_item_payload(&[0u8; 8]))?;
+
+    assert_eq!(3, convert.requested_product_num);
+    assert_eq!(2, convert.remain_product_num);
+    assert!(convert.extra_bytes.is_empty());
+    let json = serde_json::to_value(&convert).unwrap();
+    assert!(json.get("extra_bytes").is_none());
+    Ok(())
+}
+
+#[test]
+fn test_palworld_convert_item_extra_bytes_round_trip() -> Result<()> {
+    let mut tail = vec![0u8; 5];
+    tail.extend_from_slice(&[0, 0, 0]);
+    let mut extra = vec![0u8; 42];
+    extra[0] = 1;
+    extra[17] = 0xfe;
+    tail.extend_from_slice(&extra);
+
+    let convert = parse_convert_item(&convert_item_payload(&tail))?;
+
+    assert_eq!(extra, convert.extra_bytes);
+    let json = serde_json::to_value(&convert).unwrap();
+    assert_eq!(42, json["extra_bytes"].as_array().unwrap().len());
+    let reloaded: games::palworld::PalMapObjectConvertItemModel =
+        serde_json::from_value(json).unwrap();
+    assert_eq!(convert, reloaded);
+    Ok(())
+}
+
+#[test]
+fn test_palworld_convert_item_json_without_extra_bytes_loads() {
+    let json = serde_json::json!({
+        "leading_bytes": [0, 0, 0, 0],
+        "current_recipe_id": "None",
+        "requested_product_num": 0,
+        "remain_product_num": 0,
+        "work_speed_additional_rate": 1.0,
+        "trailing_bytes": [0, 0, 0, 0, 0, 0, 0, 0],
+    });
+
+    let convert: games::palworld::PalMapObjectConvertItemModel =
+        serde_json::from_value(json).unwrap();
+
+    assert!(convert.extra_bytes.is_empty());
+}
+
+#[test]
+fn test_palworld_production_supply_source_module_round_trips() -> Result<()> {
+    let mut payload = vec![1u8];
+    payload.extend_from_slice(&[0u8; 11]);
+
+    parse_module(
+        &payload,
+        "EPalMapObjectConcreteModelModuleType::ProductionSupplySource",
+    )?;
+    Ok(())
+}
+
+#[test]
+fn test_palworld_item_container_tail_round_trips() -> Result<()> {
+    for tail_len in [8usize, 13] {
+        let mut payload = vec![];
+        payload.extend_from_slice(&2u32.to_le_bytes());
+        payload.extend_from_slice(&[1, 2]);
+        payload.extend_from_slice(&1u32.to_le_bytes());
+        payload.push(3);
+        payload.extend_from_slice(&1u32.to_le_bytes());
+        payload.extend_from_slice(&5i32.to_le_bytes());
+        payload.extend_from_slice(b"Wood\0");
+        payload.extend_from_slice(&vec![0u8; tail_len]);
+
+        let container = run(Cursor::new(payload.clone()), |ar| {
+            games::palworld::PalItemContainer::read(ar)
+        })?;
+        assert_eq!(Some(vec![0u8; tail_len]), container.trailing_unparsed_data);
+
+        let mut written = vec![];
+        run(Cursor::new(&mut written), |ar| container.write(ar))?;
+        assert_eq!(payload, written);
+    }
+    Ok(())
+}
+
 /// Level pickups now serialize the full `PalMapObjectPickableItemModelBase`:
 /// `auto_picked_up` followed by the pickup guard's player uid and timer handle.
 #[test]
@@ -2955,6 +3060,32 @@ mod gvas_json_tests {
         assert_eq!(convert.work_speed_additional_rate, 1.5);
         assert_eq!(convert.requested_product_num, 0);
         assert_eq!(convert.remain_product_num, 0);
+        assert!(convert.extra_bytes.is_empty());
+    }
+
+    #[test]
+    fn adapts_a_convert_item_concrete_model_with_extra_bytes() {
+        let mut extra = vec![0u8; 42];
+        extra[0] = 1;
+        let json = format!(
+            r#"{{"instance_id":"acce5d38-4f7b-05ee-5340-7abef21c0074",
+                "model_instance_id":"fc0d5e40-45be-2773-eb0c-9ca12409c28a",
+                "concrete_model_type":"PalMapObjectConvertItemModel",
+                "leading_bytes":[0,0,0,0],
+                "current_recipe_id":"None",
+                "requested_product_num":0,
+                "remain_product_num":0,
+                "work_speed_additional_rate":1.5,
+                "trailing_bytes":[0,0,0,0,0,0,0,0],
+                "extra_bytes":{}}}"#,
+            serde_json::to_string(&extra).unwrap()
+        );
+        let adapted = game_struct("worldSaveData.MapObjectSaveData.ConcreteModel.RawData", &json);
+        let PalStruct::MapConcreteModel(model) = adapted else { panic!("expected a concrete model") };
+        let PalMapConcreteModelVariant::ConvertItem(convert) = model.model_data else {
+            panic!("expected ConvertItem");
+        };
+        assert_eq!(convert.extra_bytes, extra);
     }
 
     #[test]

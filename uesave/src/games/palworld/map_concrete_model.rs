@@ -239,6 +239,8 @@ pub struct PalMapObjectConvertItemModel {
     pub remain_product_num: i32,
     pub work_speed_additional_rate: f32,
     pub trailing_bytes: [u8; 8],
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_bytes: Vec<u8>,
 }
 
 impl PalMapObjectConvertItemModel {
@@ -258,6 +260,11 @@ impl PalMapObjectConvertItemModel {
                 ar.read_exact(&mut bytes)?;
                 bytes
             },
+            extra_bytes: {
+                let mut bytes = Vec::new();
+                ar.read_to_end(&mut bytes)?;
+                bytes
+            },
         })
     }
     pub fn write<A: ArchiveWriter>(&self, ar: &mut A) -> Result<()> {
@@ -267,6 +274,7 @@ impl PalMapObjectConvertItemModel {
         ar.write_i32::<LE>(self.remain_product_num)?;
         ar.write_f32::<LE>(self.work_speed_additional_rate)?;
         ar.write_all(&self.trailing_bytes)?;
+        ar.write_all(&self.extra_bytes)?;
         Ok(())
     }
 }
