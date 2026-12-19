@@ -1747,6 +1747,9 @@ static PAL_MAP_OBJECT_CHARACTER_TEAM_MISSION_MODEL: LazyLock<HashMap<&'static st
 static PAL_MAP_OBJECT_CONVERT_ITEM_MODEL: LazyLock<HashMap<&'static str, &'static str>> =
     LazyLock::new(|| {
         let mut m = HashMap::new();
+        m.insert("ancientblastfurnace", "PalMapObjectConvertItemModel");
+        m.insert("ancientcookingstove", "PalMapObjectConvertItemModel");
+        m.insert("ancientworkbench", "PalMapObjectConvertItemModel");
         m.insert("blastfurnace", "PalMapObjectConvertItemModel");
         m.insert("blastfurnace2", "PalMapObjectConvertItemModel");
         m.insert("blastfurnace3", "PalMapObjectConvertItemModel");

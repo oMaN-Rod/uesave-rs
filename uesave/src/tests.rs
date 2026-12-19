@@ -880,6 +880,54 @@ fn test_palworld_convert_item_json_without_extra_bytes_loads() {
     assert!(convert.extra_bytes.is_empty());
 }
 
+const ANCIENT_CONVERT_ITEM_IDS: [&str; 3] = [
+    "AncientBlastFurnace",
+    "AncientWorkBench",
+    "AncientCookingStove",
+];
+
+#[test]
+fn test_palworld_ancient_machines_decode_as_convert_item() -> Result<()> {
+    for object_id in ANCIENT_CONVERT_ITEM_IDS {
+        for (tail_len, extra_len) in [(8usize, 0usize), (50, 42)] {
+            let payload = convert_item_payload(&vec![0u8; tail_len]);
+            let convert = match parse_concrete_model(&payload, object_id)? {
+                games::palworld::PalMapConcreteModelVariant::ConvertItem(convert) => convert,
+                other => panic!("{object_id}: expected ConvertItem, got {other:?}"),
+            };
+
+            assert_eq!("None", convert.current_recipe_id, "{object_id}");
+            assert_eq!(3, convert.requested_product_num, "{object_id}");
+            assert_eq!(2, convert.remain_product_num, "{object_id}");
+            assert_eq!(1.5, convert.work_speed_additional_rate, "{object_id}");
+            assert_eq!(extra_len, convert.extra_bytes.len(), "{object_id}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn test_palworld_unknown_model_json_writes_same_bytes() -> Result<()> {
+    for tail_len in [8usize, 50] {
+        let payload = convert_item_payload(&vec![0u8; tail_len]);
+        let model = run(Cursor::new(payload.clone()), |ar| {
+            games::palworld::PalMapConcreteModel::read_with_object_id(ar, "UnmappedObject")
+        })?;
+        assert!(matches!(
+            model.model_data,
+            games::palworld::PalMapConcreteModelVariant::Unknown(_)
+        ));
+        assert_eq!("BaseModel", model.concrete_model_type);
+
+        let json = serde_json::to_value(&model).unwrap();
+        let loaded: games::palworld::PalMapConcreteModel = serde_json::from_value(json).unwrap();
+        let mut written = vec![];
+        run(Cursor::new(&mut written), |ar| loaded.write(ar))?;
+        assert_eq!(payload, written, "{tail_len}-byte tail");
+    }
+    Ok(())
+}
+
 #[test]
 fn test_palworld_production_supply_source_module_round_trips() -> Result<()> {
     let mut payload = vec![1u8];
